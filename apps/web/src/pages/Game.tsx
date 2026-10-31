@@ -460,7 +460,12 @@ function ActivePrompt(props: {
               disabled={inPreview || over}
               placeholder="type one answer…"
               aria-label="Your answer"
-              autoComplete="off"
+              // Chrome ignores "off" when it guesses a card field, but an unknown token turns its suggestions off.
+              name="shrimp-answer"
+              autoComplete="shrimp-answer"
+              data-1p-ignore
+              data-lpignore="true"
+              data-form-type="other"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}

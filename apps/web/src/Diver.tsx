@@ -78,6 +78,13 @@ function NameDialog(props: { title: string; initial: string; dismiss: string; on
           className="text-input"
           aria-label="Your name"
           placeholder="your name"
+          name="shrimp-diver"
+          autoComplete="shrimp-diver"
+          autoCorrect="off"
+          spellCheck={false}
+          data-1p-ignore
+          data-lpignore="true"
+          data-form-type="other"
           maxLength={32}
           value={name}
           onChange={(e) => setName(e.target.value)}
