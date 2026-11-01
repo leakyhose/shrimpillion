@@ -44,7 +44,8 @@ export class Bank {
     }
     const p = this.prompts.get(id);
     if (!p) throw new Error(`unknown prompt ${id}`);
-    const prepared = preparePrompt(p.text, p.answers);
+    // krillion's lexicon pack takes no typos at all; word prompts elsewhere are detected from the text
+    const prepared = preparePrompt(p.text, p.answers, p.source.pack === "lexicon" ? { exactOnly: true } : {});
     this.preparedCache.set(id, prepared);
     if (this.preparedCache.size > this.cacheSize) {
       this.preparedCache.delete(this.preparedCache.keys().next().value!);

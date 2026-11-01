@@ -72,7 +72,31 @@ describe("grade (faithful)", () => {
     expect(name("trinidad amd tobago")).toBe("reject");
     expect(name("saint vincent grenadines")).toBe("reject");
     expect(name("st vincent and the grenadines")).toBe("correction:Saint Vincent and the Grenadines");
-    expect(name("republic congo")).toBe("correction:Republic of the Congo");
+    expect(name("republic congo")).toBe("reject"); // only "and" may go missing; other short forms need an alias
+  });
+
+  it("never fuzzes a number", () => {
+    const films = preparePrompt("Name a Pixar feature film", [
+      { name: "Toy Story 3", tier: "schooler" },
+      { name: "Cars", tier: "schooler" },
+    ]);
+    const f = (input: string) => {
+      const r = grade(films, input);
+      return r.status === "reject" ? "reject" : r.answer.name;
+    };
+    expect(f("toy story3")).toBe("Toy Story 3");
+    expect(f("toy story 4")).toBe("reject");
+    expect(f("c4rs")).toBe("reject");
+  });
+
+  it("takes no typos, joins or splits on word prompts", () => {
+    const lex = preparePrompt("Name an English word containing “ough”", [
+      { name: "though", tier: "plankton" },
+      { name: "walkthrough", tier: "schooler" },
+    ]);
+    expect(grade(lex, "thouhg").status).toBe("reject");
+    expect(grade(lex, "walk through").status).toBe("reject");
+    expect(grade(lex, "walkthroughs").status).toBe("correction");
   });
 
   it("compares without spaces when word counts differ", () => {
@@ -81,7 +105,7 @@ describe("grade (faithful)", () => {
     expect(name("guieabisau")).toBe("reject");
   });
 
-  it("breaks typo ties towards the more common answer", () => {
+  it("breaks typo ties alphabetically", () => {
     expect(name("iranq")).toBe("correction:Iran");
   });
 
@@ -153,13 +177,17 @@ describe("partial names", () => {
     const r = grade(st, input);
     return r.status === "reject" ? "reject" : r.answer.name;
   };
-  it("resolves unique and common-tier words, rejects ambiguous ones", () => {
+  it("matches a person's unique first or last name, not shared ones", () => {
     expect(n("will")).toBe("Will Byers");
-    expect(n("hopper")).toBe("Jim Hopper");
+    expect(n("hopper")).toBe("reject"); // Jim and Sara; krillion gets this from an alias
     expect(n("brenner")).toBe("Dr. Brenner");
     expect(n("byers")).toBe("reject");
     expect(n("ives")).toBe("reject");
     expect(n("doctor brenner")).toBe("reject");
+  });
+  it("only on prompts about people", () => {
+    const places = preparePrompt("Name a country with a coastline", [{ name: "Papua New Guinea", tier: "deepcut" }]);
+    expect(grade(places, "papua").status).toBe("reject");
   });
 });
 
@@ -169,9 +197,8 @@ describe.skipIf(!existsSync(DATA))("probe log", () => {
   beforeAll(() => {
     results = runProbes("faithful");
   });
-  // krillion's single-word matches are hand-picked ("mayfield" yes, "hargrove" no); ours follow a rule,
-  // so these few are knowingly looser than krillion.
-  const LOOSER = ["yerba", "water", "dessert", "noir", "yoo", "saint johns wort tea", "papua", "newguinea", "hargrove", "henderson", "lo men"];
+  // St/Saint and joined-word typos: knowingly a little looser than krillion.
+  const LOOSER = ["saint johns wort tea", "lo men"];
   it("accepts no probed reject beyond the known looser single words", () => {
     const rejects = results.filter((r) => r.expected === "reject");
     expect(rejects.filter((r) => !r.ok).map((r) => r.input).sort()).toEqual([...LOOSER].sort());
