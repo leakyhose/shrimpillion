@@ -4,7 +4,9 @@ export interface Answer {
   name: string;
   tier: Tier;
   quip?: string;
-  /** Extra accepted spellings (curated or imported). Matched as "derived" keys. */
+  /** krillion's display form when it differs from `name` (daily captures). Not used for matching. */
+  displayAnswer?: string;
+  /** Other accepted names (krillion's own, or written by us). An exact hit is a correction, as on krillion. */
   aliases?: string[];
 }
 

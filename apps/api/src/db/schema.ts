@@ -88,7 +88,8 @@ export const gameSlots = pgTable(
   ],
 );
 
-export type GuessResult = "accept" | "correction" | "reject";
+/** "spelling": a near miss of only deep cuts on a daily prompt ("check your spelling"); counts like a reject. */
+export type GuessResult = "accept" | "correction" | "spelling" | "reject";
 
 /** Every submission. Rejects are indexed so missed answers can be turned into aliases. */
 export const guesses = pgTable(

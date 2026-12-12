@@ -107,6 +107,7 @@ function deadlineFor(settings: RoundSettings, start: Date): Date | null {
 
 /** Open the next prompt (idempotent while one is open). */
 export async function nextPrompt(s: Services, gameId: string, playerId: string) {
+  let opened: string | undefined;
   await s.db.transaction(async (tx) => {
     const state = await lockOwned(s, tx, gameId, playerId);
     if (state.game.status === "finished" || state.slots.some((x) => x.status === "active")) return;
@@ -117,7 +118,11 @@ export async function nextPrompt(s: Services, gameId: string, playerId: string) 
       .update(gameSlots)
       .set({ status: "active", startedAt: now, deadline: deadlineFor(state.round.settings, now) })
       .where(and(eq(gameSlots.gameId, gameId), eq(gameSlots.slot, pending.slot)));
+    opened = pending.promptId;
   });
+  // Build the prompt's matcher while the player reads the preview, not on their first guess
+  // (the biggest prompts have ~200k answers and take a few seconds).
+  if (opened) setImmediate(() => { try { s.bank.prepared(opened!); } catch { /* graded later anyway */ } });
   return getOwnerView(s, gameId, playerId);
 }
 
@@ -144,7 +149,7 @@ export async function submitGuess(s: Services, gameId: string, playerId: string,
     const match = grade(s.bank.prepared(slot.promptId), text, PRESETS[state.round.settings.matcher]);
     const result: GuessResult =
       match.status === "correction" && state.game.autoAccept ? "accept" : match.status;
-    const matched = match.status === "reject" ? null : match.answer;
+    const matched = match.status === "accept" || match.status === "correction" ? match.answer : null;
 
     await tx.insert(guesses).values({
       gameId, slot: slot.slot, promptId: slot.promptId, input: text, result, matched: matched?.name ?? null,

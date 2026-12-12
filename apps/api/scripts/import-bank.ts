@@ -13,7 +13,15 @@ const PACK_TITLES: Record<string, string> = {
   movies: "Movies", sports: "Sports", geography: "Geography", lexicon: "Lexicon",
 };
 
-interface RawAnswer { answer: string; tier: string; score?: number; quip?: string }
+interface RawAnswer {
+  answer: string;
+  tier: string;
+  score?: number;
+  quip?: string | null;
+  /** krillion's own accepted spellings (daily captures); null when there are none. */
+  aliases?: string[] | null;
+  displayAnswer?: string | null;
+}
 interface RawPrompt { id?: string; round?: string; text: string; answers: RawAnswer[] }
 
 /** The source data names the top tier "krillion". */
@@ -49,9 +57,11 @@ export function buildBank(dataDir = DEFAULT_DATA_DIR, log: (msg: string) => void
   }
 
   // 1. Daily dives from the mirror.
-  const mirror = readJson<{ dives: { date: string; dive: number; prompts: RawPrompt[] }[] }>(
-    join(dataDir, "krilliongame-dives.json"),
-  );
+  const mirrorFile = join(dataDir, "krilliongame-dives.json");
+  const mirror = existsSync(mirrorFile)
+    ? readJson<{ dives: { date: string; dive: number; prompts: RawPrompt[] }[] }>(mirrorFile)
+    : { dives: [] };
+  if (!mirror.dives.length) warnings.push("no mirror dives (krilliongame-dives.json missing or empty)");
   const diveByDate = new Map<string, number>();
   for (const d of mirror.dives) {
     diveByDate.set(d.date, d.dive);
@@ -90,6 +100,24 @@ export function buildBank(dataDir = DEFAULT_DATA_DIR, log: (msg: string) => void
     }
   }
 
+  // 2b. Daily captures (official/daily-capture/<date>/answers.json) are the most complete daily source:
+  // full sheets with krillion's quips and aliases. They override the mirror and reveal_<date>.json.
+  const captureDir = join(officialDir, "daily-capture");
+  const captures = existsSync(captureDir) ? readdirSync(captureDir).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
+  for (const date of captures.sort()) {
+    const file = join(captureDir, date, "answers.json");
+    if (!existsSync(file)) continue;
+    const cap = readJson<{ date: string; dayNumber?: number; capturedAt?: string; prompts: Record<string, { prompt: string; answers: RawAnswer[] }> }>(file);
+    const dive = cap.dayNumber ?? diveByDate.get(cap.date);
+    if (!dive) { warnings.push(`daily-capture/${date}: unknown dive number`); continue; }
+    diveByDate.set(cap.date, dive);
+    const raw = Object.entries(cap.prompts)
+      .sort(([a], [b]) => Number(a.replace(/\D/g, "")) - Number(b.replace(/\D/g, "")))
+      .map(([round, p]) => ({ round, text: p.prompt, answers: p.answers }));
+    addSet({ id: `d${pad(dive, 3)}`, kind: "daily", number: dive, date: cap.date, title: `Dive #${dive}` },
+      raw, "official", cap.capturedAt ?? cap.date);
+  }
+
   // 3. The same prompt text can appear in several sources; keep one canonical copy for random draws.
   const byText = new Map<string, Prompt[]>();
   for (const p of prompts.values()) {
@@ -108,7 +136,10 @@ export function buildBank(dataDir = DEFAULT_DATA_DIR, log: (msg: string) => void
     for (const p of rest) { p.duplicateOf = keep!.id; duplicates++; }
   }
 
+  const sourceAliases = [...prompts.values()].reduce((n, p) => n + p.answers.reduce((m, a) => m + (a.aliases?.length ?? 0), 0), 0);
+
   // 4. Curated aliases ({ promptId: { answerName: [alias, …] } }), shared by prompts with the same text.
+  // Merged on top of the source's own aliases.
   const aliasFile = join(dataDir, "aliases.json");
   let aliasCount = 0;
   if (existsSync(aliasFile)) {
@@ -138,7 +169,7 @@ export function buildBank(dataDir = DEFAULT_DATA_DIR, log: (msg: string) => void
   };
 
   const answers = promptList.reduce((n, p) => n + p.answers.length, 0);
-  log(`bank ${bank.version}: ${setList.length} sets, ${promptList.length} prompts (${duplicates} duplicates), ${answers} answers, ${aliasCount} aliases`);
+  log(`bank ${bank.version}: ${setList.length} sets, ${promptList.length} prompts (${duplicates} duplicates), ${answers} answers, ${sourceAliases} source + ${aliasCount} curated aliases`);
   for (const w of warnings.slice(0, 20)) log(`  warn: ${w}`);
   if (warnings.length > 20) log(`  … ${warnings.length - 20} more warnings`);
   return bank;
@@ -154,7 +185,14 @@ function cleanAnswers(raw: RawAnswer[], promptId: string, warnings: string[]): A
     const tier = tierOf(a.tier);
     if (!key || !isTier(tier) || seen.has(key)) { dropped++; continue; }
     seen.add(key);
-    out.push({ name, tier, ...(a.quip && { quip: a.quip }) });
+    const display = a.displayAnswer?.trim();
+    const aliases = [...new Set((a.aliases ?? []).map((x) => x?.trim()).filter((x) => x && normalize(x) !== key))];
+    out.push({
+      name, tier,
+      ...(display && display !== name && { displayAnswer: display }),
+      ...(a.quip && { quip: a.quip }),
+      ...(aliases.length > 0 && { aliases }),
+    });
   }
   if (dropped) warnings.push(`${promptId}: dropped ${dropped} empty/duplicate/unknown-tier answers`);
   return out;

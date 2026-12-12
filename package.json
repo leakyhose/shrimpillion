@@ -12,7 +12,7 @@
     "start": "npm run start -w @shrimpillion/api",
     "test": "vitest run",
     "typecheck": "tsc -p packages/core && tsc -p apps/api && tsc -p apps/web",
-    "eval:matcher": "tsx packages/core/scripts/eval-probes.ts",
+    "eval:matcher": "tsx packages/core/scripts/eval-live.ts",
     "dev:api": "npm run dev -w @shrimpillion/api",
     "dev:web": "npm run dev -w @shrimpillion/web",
     "build:web": "npm run build -w @shrimpillion/web"

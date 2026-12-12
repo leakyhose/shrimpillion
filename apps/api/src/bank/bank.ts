@@ -11,15 +11,19 @@ export interface PoolFilter {
   diveTo?: number;
 }
 
-/** The read-only prompt bank, held in memory. Prepared matchers are cached per prompt. */
+/**
+ * The read-only prompt bank, held in memory. Prepared matchers are cached per prompt, up to a total
+ * answer count: a prepared 50k-answer prompt takes tens of MB, so counting entries is not enough.
+ */
 export class Bank {
   readonly version: string;
   readonly builtAt: string;
   readonly sets: ReadonlyMap<string, BankSet>;
   readonly prompts: ReadonlyMap<string, Prompt>;
   private readonly preparedCache = new Map<string, PreparedPrompt>();
+  private cachedAnswers = 0;
 
-  constructor(file: BankFile, private readonly cacheSize = 128) {
+  constructor(file: BankFile, private readonly cacheAnswers = 1_000_000) {
     this.version = file.version;
     this.builtAt = file.builtAt;
     this.sets = new Map(file.sets.map((s) => [s.id, s]));
@@ -44,11 +48,18 @@ export class Bank {
     }
     const p = this.prompts.get(id);
     if (!p) throw new Error(`unknown prompt ${id}`);
-    // krillion's lexicon pack takes no typos at all; word prompts elsewhere are detected from the text
-    const prepared = preparePrompt(p.text, p.answers, p.source.pack === "lexicon" ? { exactOnly: true } : {});
+    // krillion's lexicon pack takes no typos at all; its dailies answer deep-cut near misses with "check your spelling"
+    const prepared = preparePrompt(p.text, p.answers, {
+      exactOnly: p.source.pack === "lexicon",
+      daily: p.source.kind === "daily",
+    });
     this.preparedCache.set(id, prepared);
-    if (this.preparedCache.size > this.cacheSize) {
-      this.preparedCache.delete(this.preparedCache.keys().next().value!);
+    this.cachedAnswers += prepared.answers.length;
+    // evict least recently used, but always keep the one just prepared
+    while (this.cachedAnswers > this.cacheAnswers && this.preparedCache.size > 1) {
+      const [oldId, old] = this.preparedCache.entries().next().value!;
+      this.preparedCache.delete(oldId);
+      this.cachedAnswers -= old.answers.length;
     }
     return prepared;
   }

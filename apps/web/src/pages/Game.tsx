@@ -364,7 +364,7 @@ function ActivePrompt(props: {
 }) {
   const { slot, busy } = props;
   const [text, setText] = useState("");
-  const [feedback, setFeedback] = useState<{ kind: "reject"; text: string; n: number } | { kind: "correction"; from: string; to: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "reject"; text: string; n: number; spelling: boolean } | { kind: "correction"; from: string; to: string } | null>(null);
   const now = useNow(200);
   const input = useRef<HTMLInputElement>(null);
 
@@ -406,8 +406,12 @@ function ActivePrompt(props: {
     if (!t || busy || over || inPreview) return;
     sfx.submit();
     const r = await props.onGuess(t);
-    if (r?.result === "reject") sfx.reject();
-    if (r?.result === "reject") setFeedback((f) => ({ kind: "reject", text: t, n: (f?.kind === "reject" ? f.n : 0) + 1 }));
+    // "spelling": close to a deep cut only; the guess stays in the box to fix
+    if (r?.result === "reject" || r?.result === "spelling") {
+      sfx.reject();
+      const spelling = r.result === "spelling";
+      setFeedback((f) => ({ kind: "reject", text: t, spelling, n: (f?.kind === "reject" ? f.n : 0) + 1 }));
+    }
     else if (r?.result === "correction") {
       setFeedback({ kind: "correction", from: t, to: r.correction });
       setText(r.correction);
@@ -427,7 +431,7 @@ function ActivePrompt(props: {
       <div className="ds-feedback" role="status" aria-live="polite">
         {feedback?.kind === "reject" && !over && (
           <div key={feedback.n} className="ds-reject">
-            “{feedback.text}”: no bites. try again
+            {feedback.spelling ? "close… check your spelling" : <>“{feedback.text}”: no bites. try again</>}
             <Bubbles />
           </div>
         )}
