@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { DIVER_EVENT, NEW_DIVER_KEY, api, useApi } from "./api.ts";
+import { useNoSuggest } from "./noSuggest.ts";
 
 type Me = { player: { name: string | null; displayName: string } };
 
@@ -52,6 +53,7 @@ export function FirstName() {
 
 function NameDialog(props: { title: string; initial: string; dismiss: string; onClose: () => void }) {
   const [name, setName] = useState(props.initial);
+  const noSuggest = useNoSuggest();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,13 +80,7 @@ function NameDialog(props: { title: string; initial: string; dismiss: string; on
           className="text-input"
           aria-label="Your name"
           placeholder="your name"
-          name="shrimp-diver"
-          autoComplete="shrimp-diver"
-          autoCorrect="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
-          data-form-type="other"
+          {...noSuggest}
           maxLength={32}
           value={name}
           onChange={(e) => setName(e.target.value)}

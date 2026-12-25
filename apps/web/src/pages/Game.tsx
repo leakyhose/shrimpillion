@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { TIER_LABELS, api, fullUrl, newDive, startGame, useApi } from "../api.ts";
 import { ScoreCurve } from "../Curve.tsx";
 import { type MascotSpot, Ocean, PX_PER_M, type Shot, sinkMs, sinkProgress, Wordmark } from "../Ocean.tsx";
+import { useNoSuggest } from "../noSuggest.ts";
 import { packForRound } from "../packs.ts";
 import { isMuted, setMuted, sfx } from "../sound.ts";
 import { TierIcon } from "../sprites.tsx";
@@ -367,6 +368,7 @@ function ActivePrompt(props: {
   const [feedback, setFeedback] = useState<{ kind: "reject"; text: string; n: number; spelling: boolean } | { kind: "correction"; from: string; to: string } | null>(null);
   const now = useNow(200);
   const input = useRef<HTMLInputElement>(null);
+  const noSuggest = useNoSuggest();
 
   const startsAt = Date.parse(slot.timerStartsAt);
   const endsAt = Date.parse(slot.timerEndsAt);
@@ -464,15 +466,8 @@ function ActivePrompt(props: {
               disabled={inPreview || over}
               placeholder="type one answer…"
               aria-label="Your answer"
-              // Chrome ignores "off" when it guesses a card field, but an unknown token turns its suggestions off.
-              name="shrimp-answer"
-              autoComplete="shrimp-answer"
-              data-1p-ignore
-              data-lpignore="true"
-              data-form-type="other"
-              autoCorrect="off"
+              {...noSuggest}
               autoCapitalize="off"
-              spellCheck={false}
               enterKeyHint="send"
               maxLength={256}
             />
