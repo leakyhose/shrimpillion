@@ -20,7 +20,7 @@ beforeAll(async () => {
   const db = await openDb({ pgliteDir: "memory://" });
   close = db.close;
   app = createApp({ db: db.db, bank, now: () => new Date(clock) });
-}, 120_000); // building the full bank takes a while (~3M answers)
+}, 300_000); // building the full bank takes a while (~4M answers)
 afterAll(() => close?.());
 
 async function call(method: string, path: string, token?: string, body?: unknown) {

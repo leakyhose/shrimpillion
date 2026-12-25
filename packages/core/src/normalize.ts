@@ -4,7 +4,7 @@
  * any other symbol -> space, collapse spaces, drop one leading "the/a/an". Digits stay digits.
  */
 export function normalize(input: string): string {
-  let s = input.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+  let s = /^[ -~]*$/.test(input) ? input.toLowerCase() : input.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
   s = s.replace(/['’ʻʼ‘]/g, "");
   s = s.replace(/&/g, " and ").replace(/\+/g, " plus ");
   s = s.replace(/[^\p{L}\p{N}]+/gu, " ").trim();

@@ -59,7 +59,8 @@ export type MatchResult =
 
 interface Key {
   text: string;
-  words: string[];
+  /** Number of words in the text. */
+  wordCount: number;
   /** The digits in the key, which a typo may never change. */
   digits: string;
   /** Which characters occur (hashed to 32 bits): an edit changes at most two, so it bounds the distance. */
@@ -73,7 +74,7 @@ export interface PreparedPrompt {
   /** Normalized canonical name -> answer index. */
   exact: Map<string, number>;
   /** Exact hits that give a correction: alias and plural/singular texts. */
-  near: Map<string, Key[]>;
+  near: Map<string, Key | Key[]>;
   /** Typo candidates, sorted by text length so a guess only scans keys of similar length. */
   keys: Key[];
   /** No typos (krillion's lexicon pack). */
@@ -114,7 +115,7 @@ function wordBudget(typed: string, key: string): number {
 }
 
 const TIER_ORDER: Record<Tier, number> = { plankton: 0, tooclever: 1, schooler: 1, rare: 2, shrimpillion: 3, deepcut: 4 };
-const digitsOf = (s: string) => s.replace(/[^0-9]/g, "");
+const digitsOf = (s: string) => (/[0-9]/.test(s) ? s.replace(/[^0-9]/g, "") : "");
 function charMask(s: string): number {
   let m = 0;
   for (let i = 0; i < s.length; i++) m |= 1 << (s.charCodeAt(i) % 32);
@@ -126,43 +127,71 @@ function popcount(x: number): number {
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 const replaceLast = (ws: string[], w: string) => [...ws.slice(0, -1), w];
+function countWords(s: string): number {
+  let n = 1;
+  for (let i = s.indexOf(" "); i !== -1; i = s.indexOf(" ", i + 1)) n++;
+  return n;
+}
+/** Most texts belong to one key, so the list is only made when a second one turns up. */
+function addNear(near: Map<string, Key | Key[]>, key: Key): void {
+  const cur = near.get(key.text);
+  if (cur === undefined) near.set(key.text, key);
+  else if (Array.isArray(cur)) cur.push(key);
+  else near.set(key.text, [cur, key]);
+}
+function nearKeys(near: Map<string, Key | Key[]>, text: string): Key[] {
+  const cur = near.get(text);
+  return cur === undefined ? [] : Array.isArray(cur) ? cur : [cur];
+}
+/** Stable sort by text length; a counting sort, since a prompt can have a million keys. */
+function sortByLength(keys: Key[]): Key[] {
+  const byLength: Key[][] = [];
+  for (const k of keys) (byLength[k.text.length] ??= []).push(k);
+  const out: Key[] = [];
+  for (const group of byLength) if (group) for (const k of group) out.push(k);
+  return out;
+}
 
-/** Build the lookup structures for one prompt. Do this once per prompt and cache it. */
+/**
+ * Build the lookup structures for one prompt. Do this once per prompt and cache it. It blocks the
+ * server and some prompts have 100k answers and 260k aliases, so the inner loop avoids garbage.
+ */
 export function preparePrompt(promptText: string, answers: readonly Answer[], opts: PrepareOptions = {}): PreparedPrompt {
   const exactOnly = opts.exactOnly ?? false;
   const spellingRule = hasSpellingRule(promptText);
   const exact = new Map<string, number>();
-  const near = new Map<string, Key[]>();
+  const near = new Map<string, Key | Key[]>();
   const keys: Key[] = [];
+  /** Texts the current answer already has. */
   const seen = new Set<string>();
 
-  const add = (ws: string[], answerIndex: number, kind: KeyKind) => {
-    if (!ws.length) return;
-    const text = ws.join(" ");
-    const id = `${answerIndex}|${text}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    const key: Key = { text, words: ws, digits: digitsOf(text), mask: charMask(text), answerIndex, kind };
-    if (kind !== "canonical") near.set(text, [...(near.get(text) ?? []), key]);
+  const add = (text: string, wordCount: number, answerIndex: number, kind: KeyKind) => {
+    if (seen.has(text)) return;
+    seen.add(text);
+    const key: Key = { text, wordCount, digits: digitsOf(text), mask: charMask(text), answerIndex, kind };
+    if (kind !== "canonical") addNear(near, key);
     if (!exactOnly) keys.push(key);
   };
-  const withForms = (ws: string[], answerIndex: number, kind: KeyKind) => {
-    add(ws, answerIndex, kind);
-    const last = ws[ws.length - 1]!;
+  const withForms = (text: string, answerIndex: number, kind: KeyKind) => {
+    const wordCount = countWords(text);
+    add(text, wordCount, answerIndex, kind);
+    const at = text.lastIndexOf(" ") + 1;
+    const head = text.slice(0, at), last = text.slice(at);
     if (exactOnly && NO_PLURAL.test(last)) return;
-    for (const f of numberForms(last)) add(replaceLast(ws, f), answerIndex, kind === "canonical" ? "variant" : kind);
+    for (const f of numberForms(last)) add(head + f, wordCount, answerIndex, kind === "canonical" ? "variant" : kind);
   };
 
   answers.forEach((answer, i) => {
     const canonical = normalize(answer.name);
     if (!canonical) return;
     if (!exact.has(canonical)) exact.set(canonical, i);
-    withForms(words(canonical), i, "canonical");
+    seen.clear();
+    withForms(canonical, i, "canonical");
     // Answers' own aliases always count; the shared table would dodge a spelling rule ("DPRK" is not 8 letters).
     const aliases = [...(answer.aliases ?? []), ...(spellingRule ? [] : commonAliases(answer.name))];
     for (const a of aliases) {
-      const ws = words(normalize(a));
-      if (ws.length) withForms(ws, i, "alias");
+      const text = normalize(a);
+      if (text) withForms(text, i, "alias");
     }
   });
 
@@ -180,14 +209,12 @@ export function preparePrompt(promptText: string, answers: readonly Answer[], op
     for (const [w, set] of owners) {
       if (set.size === 1 && !exact.has(w)) {
         const i = [...set][0]!;
-        const key: Key = { text: w, words: [w], digits: "", mask: charMask(w), answerIndex: i, kind: "partial" };
-        near.set(w, [...(near.get(w) ?? []), key]);
+        addNear(near, { text: w, wordCount: 1, digits: "", mask: charMask(w), answerIndex: i, kind: "partial" });
       }
     }
   }
 
-  keys.sort((a, b) => a.text.length - b.text.length);
-  return { answers, exact, near, keys, exactOnly, daily: opts.daily ?? false };
+  return { answers, exact, near, keys: sortByLength(keys), exactOnly, daily: opts.daily ?? false };
 }
 
 interface Candidate {
@@ -200,11 +227,12 @@ interface Candidate {
 function distanceTo(g: string, gDigits: string, gw: string[], key: Key, o: MatchOptions): number {
   if (gDigits !== key.digits) return Infinity;
   const total = typoBudget(g.length) + o.typoBonus;
-  if (gw.length === key.words.length && gw.length >= 2) {
+  if (gw.length === key.wordCount && gw.length >= 2) {
     // a phrase: every word within its own budget, and the sum within the whole guess's budget
+    const kw = words(key.text);
     let sum = 0;
     for (let i = 0; i < gw.length; i++) {
-      const t = gw[i]!, k = key.words[i]!;
+      const t = gw[i]!, k = kw[i]!;
       const d = editDistance(t, k, Math.min(wordBudget(t, k) + o.typoBonus, total - sum), o.swapsAsOne);
       if (d === Infinity) return Infinity;
       sum += d;
@@ -237,13 +265,13 @@ export function grade(prepared: PreparedPrompt, input: string, options: MatchOpt
 
   // Exact hits on other forms: aliases and plurals, or a typed plural of a name.
   const gw = words(g);
-  const hits = fromKeys(prepared.near.get(g) ?? []);
+  const hits = fromKeys(nearKeys(prepared.near, g));
   if (!prepared.exactOnly) {
     for (const s of singulars(gw[gw.length - 1]!)) {
       const form = replaceLast(gw, s).join(" ");
       const i = prepared.exact.get(form);
       if (i !== undefined) hits.push({ answerIndex: i, kind: "variant", distance: 0 });
-      hits.push(...fromKeys(prepared.near.get(form) ?? []));
+      hits.push(...fromKeys(nearKeys(prepared.near, form)));
     }
   }
   if (hits.length) return pick(hits);
